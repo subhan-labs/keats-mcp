@@ -1,4 +1,3 @@
-import * as cheerio from 'cheerio';
 import { keatsUrl } from './config.js';
 import {
   cloneJar,
@@ -6,6 +5,7 @@ import {
   followRedirects,
   isSignedOutHtml,
   maxPageHtmlBytes,
+  parseHtml,
   readTextWithLimit,
   requestKalturaLaunch,
   requestWithJar,
@@ -71,7 +71,7 @@ export function extractPlayer(html) {
 
 async function extractLaunchUrl(url, jar, signal) {
   const page = await requestWithJar(url, signal ? { signal } : {}, jar);
-  const main = cheerio.load(await getHtml(page));
+  const main = await parseHtml(await getHtml(page));
   if (isSignInUrl(page.url) || isSignedOutHtml(main)) throw new SignedOutError();
   const iframe = main('iframe[src*="/mod/kalvidres/lti_launch.php"]').first().attr('src');
   if (!iframe) throw new Error('The KEATS recording page did not contain a Kaltura launch link.');
@@ -82,8 +82,7 @@ async function extractLaunchUrl(url, jar, signal) {
   return launch;
 }
 
-function buildLtiFormRequest(html, responseUrl, step) {
-  const $ = cheerio.load(html);
+function buildLtiFormRequest($, responseUrl, step) {
   const forms = $('form');
   const form = forms.first();
   const action = new URL(form.attr('action') || '', responseUrl);
@@ -110,7 +109,7 @@ async function completeLtiHandshake(launch, jar, signal) {
   let response = await requestKalturaLaunch(launch.href, signal ? { signal } : {}, launchJar);
   let html = await getHtml(response);
   for (const step of ltiSteps) {
-    const { action, body } = buildLtiFormRequest(html, response.url, step);
+    const { action, body } = buildLtiFormRequest(await parseHtml(html), response.url, step);
     response = await requestKalturaLaunch(
       action.href,
       {
