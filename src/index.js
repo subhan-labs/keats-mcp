@@ -89,7 +89,9 @@ server.registerResource(
   'download',
   new ResourceTemplate('keats://download/{id}', { list: undefined }),
   { description: 'A temporary KEATS download. Available for five minutes and limited to 10 MiB.' },
-  async (uri, { id }) => ({ contents: [{ uri: uri.href, ...(await readSharedResource(id)) }] }),
+  async (uri, { id }, { signal }) => ({
+    contents: [{ uri: uri.href, ...(await readSharedResource(id, { signal })) }],
+  }),
 );
 server.registerTool(
   'download_file',

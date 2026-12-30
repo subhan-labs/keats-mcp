@@ -116,6 +116,37 @@ test('MCP server exposes tools and download resources without a session', async 
   });
 });
 
+test('cancelling an attachment read closes the file before the next read', async () => {
+  await withTempDir('keats-cancel-file-', dir => {
+    const script = `
+      import assert from 'node:assert/strict';
+      import { open, writeFile } from 'node:fs/promises';
+      import { join } from 'node:path';
+      import { mock } from 'node:test';
+      import { createShare, readSharedResource } from './src/shares.js';
+
+      const path = join(process.env.KEATS_DOWNLOAD_DIR, 'notes.pdf');
+      await writeFile(path, 'test pdf');
+      const { resourceUri } = await createShare({ path, contentType: 'application/pdf' });
+      const probe = await open(path);
+      const prototype = Object.getPrototypeOf(probe);
+      await probe.close();
+      const controller = new AbortController();
+      const original = prototype.read;
+      const reads = mock.method(prototype, 'read', async function (...args) {
+        const result = await original.apply(this, args);
+        controller.abort();
+        return result;
+      });
+      const id = resourceUri.split('/').pop();
+      await assert.rejects(readSharedResource(id, { signal: controller.signal }), { name: 'AbortError' });
+      assert.equal(reads.mock.callCount(), 1);
+      assert.equal(reads.mock.calls[0].this.fd, -1);
+    `;
+    runModuleScript(script, { KEATS_DOWNLOAD_DIR: dir });
+  });
+});
+
 test('session storage persists a cookie securely and refuses missing sessions', async () => {
   await withTempDir('keats-session-test-', async dir => {
     const file = join(dir, 'session.json');
