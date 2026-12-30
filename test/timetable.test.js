@@ -147,3 +147,25 @@ test('timetable respects UTC UNTIL, RDATE, autumn DST and a later query window',
     ['2026-10-12T10:45:00+01:00', '2026-10-19T10:45:00+01:00', '2026-10-26T10:45:00+00:00'],
   );
 });
+
+test('timetable computes the series duration once and keeps a moved class independent', async t => {
+  const { DateTime } = await import('luxon');
+  const { createTimetable } = await import('../src/timetable.js');
+  const feed = calendar(
+    'UID:lab\nDTSTART;TZID=Europe/London:20260323T090000\nDTEND;TZID=Europe/London:20260323T100000\nRRULE:FREQ=WEEKLY;COUNT=3\nLOCATION:Hall',
+    'UID:lab\nRECURRENCE-ID:20260330T080000Z\nDTSTART:20260331T110000Z\nDTEND:20260331T113000Z\nLOCATION:Lab',
+  );
+  t.mock.method(globalThis, 'fetch', async () => new Response(feed));
+  const diff = t.mock.method(DateTime.prototype, 'diff');
+  const call = createTimetable('https://example.invalid/');
+  const { events } = await call({ ...week, to: '2026-04-06' });
+  assert.deepEqual(
+    events.map(event => [event.end, event.location]),
+    [
+      ['2026-03-23T10:00:00+00:00', 'Hall'],
+      ['2026-03-31T12:30:00+01:00', 'Lab'],
+      ['2026-04-06T10:00:00+01:00', 'Hall'],
+    ],
+  );
+  assert.equal(diff.mock.callCount(), 2);
+});

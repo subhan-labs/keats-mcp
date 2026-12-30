@@ -53,7 +53,7 @@ function* starts(event, through) {
   }
 }
 
-function listing(event, master, start, cancelled) {
+function listingFor(event, master, cancelled) {
   const field = name => clean(value(event, name) ?? value(master, name));
   const description = field('description');
   const allDay = (value(event, 'dtstart') ?? value(event, 'recurrence-id')).isDate;
@@ -63,9 +63,7 @@ function listing(event, master, start, cancelled) {
     ? end.diff(dateOf(source, 'dtstart'), allDay ? 'days' : 'seconds')
     : Duration.fromISO(value(source, 'duration')?.toString() ?? (allDay ? 'P1D' : 'PT0S'));
   const format = date => (allDay ? date.toISODate() : date.toISO({ suppressMilliseconds: true }));
-  return {
-    start: format(start),
-    end: format(start.plus(duration)),
+  const details = {
     summary: field('summary'),
     location: field('location'),
     description,
@@ -74,6 +72,7 @@ function listing(event, master, start, cancelled) {
       description?.match(/^[ \t]*(?:exam )?format[ \t]*:[ \t]*(\S.*)$/im)?.[1].trim(),
     status: cancelled ? 'CANCELLED' : field('status')?.toUpperCase(),
   };
+  return (id, start) => ({ id, start: format(start), end: format(start.plus(duration)), ...details });
 }
 
 function expand(text, through) {
@@ -104,25 +103,30 @@ function expand(text, through) {
     const cancelled =
       value(calendar, 'method')?.toUpperCase() === 'CANCEL' ||
       value(master, 'status')?.toUpperCase() === 'CANCELLED';
-    const add = (key, event, start) => {
+    const add = (key, listing, start) => {
       const id = createHash('sha256')
         .update(JSON.stringify([uid, key]))
         .digest('hex')
         .slice(0, 24);
-      events.set(id, { id, ...listing(event, master, start, cancelled) });
+      events.set(id, listing(id, start));
     };
     if (master) {
       const recurring = master.hasProperty('rrule') || master.hasProperty('rdate');
       const excluded = new Set(Array.from(dates(master, 'exdate'), date => date.toMillis()));
+      let listing;
       for (const start of starts(master, through)) {
         if (++count > 20000) throw Error('Timetable too large');
         const key = start.toMillis();
-        if (!excluded.has(key) && !group.has(key)) add(recurring ? key : null, master, start);
+        if (excluded.has(key) || group.has(key)) continue;
+        listing ??= listingFor(master, master, cancelled);
+        add(recurring ? key : null, listing, start);
       }
     }
     // Apply exceptions independently so moves into or out of the window survive.
     for (const [key, event] of group) {
-      if (key !== null) add(key, event, dateOf(event, 'dtstart') ?? dateOf(event, 'recurrence-id'));
+      if (key === null) continue;
+      const start = dateOf(event, 'dtstart') ?? dateOf(event, 'recurrence-id');
+      add(key, listingFor(event, master, cancelled), start);
     }
   }
   return events;
