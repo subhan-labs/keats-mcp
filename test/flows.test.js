@@ -381,6 +381,30 @@ test('downloadFile sanitizes filenames, prioritizes filename*, uses final URL, a
         /abort|cancel/i
       );
       assert.deepEqual([...(await readdir(downloads))], [...beforeFiles]);
+
+      // Start counting after the header timeout has already been armed.
+      const { mock } = await import('node:test');
+      const schedule = globalThis.setTimeout;
+      let timers, refresh;
+      globalThis.fetch = async () => {
+        const response = new Response(new ReadableStream({
+          start(controller) {
+            for (let i = 0; i < 4; i++) controller.enqueue(new Uint8Array(65536));
+            controller.close();
+          }
+        }));
+        timers = mock.method(globalThis, 'setTimeout', (...args) => {
+          const timer = schedule(...args);
+          refresh = mock.method(timer, 'refresh');
+          return timer;
+        });
+        return response;
+      };
+      const streamed = await downloadFile('/pluginfile.php/stream.pdf');
+      mock.restoreAll();
+      assert.equal(streamed.bytes, 4 * 65536);
+      assert.equal(timers.mock.callCount(), 1);
+      assert.ok(refresh.mock.callCount() > 1);
     `;
     runModuleScript(script, {
       KEATS_PROFILE: dir,
