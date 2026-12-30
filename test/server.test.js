@@ -79,14 +79,15 @@ test('MCP server exposes tools and download resources without a session', async 
         assert.equal(courseRes.isError, true);
         assert.match(courseRes.content[0].text, /session has expired/i);
 
-        for (const call of [
-          { name: 'deadlines', arguments: {} },
-          { name: 'list_courses', arguments: {} },
-          { name: 'read_page', arguments: { url: 'https://evil.example/' } },
-          { name: 'read_page', arguments: { url: '/login/logout.php' } },
+        for (const [call, expected] of [
+          [{ name: 'deadlines', arguments: {} }, /session has expired/i],
+          [{ name: 'list_courses', arguments: {} }, /session has expired/i],
+          [{ name: 'read_page', arguments: { url: 'https://evil.example/' } }, /Only https/],
+          [{ name: 'read_page', arguments: { url: '/login/logout.php' } }, /State-changing or logout/],
         ]) {
           const res = await client.callTool(call);
           assert.equal(res.isError, true);
+          assert.match(res.content[0].text, expected, call.name);
         }
       });
 
@@ -108,7 +109,7 @@ test('MCP server exposes tools and download resources without a session', async 
         assert.equal(response.contents[0].mimeType, 'application/pdf');
         assert.equal(Buffer.from(response.contents[0].blob, 'base64').toString(), 'test pdf');
         await writeFile(record, JSON.stringify({ name: 'lecture.pdf', expiresAt: Date.now() - 1 }));
-        await assert.rejects(client.readResource({ uri }));
+        await assert.rejects(client.readResource({ uri }), /Resource expired or unavailable/);
       });
     } finally {
       await client.close();
