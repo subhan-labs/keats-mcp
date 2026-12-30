@@ -112,20 +112,16 @@ async function streamToFile(body, destination, { signal } = {}) {
   let size = 0;
   const idleController = new AbortController();
   let idleTimer;
-  const resetIdleTimer = () => {
-    clearTimeout(idleTimer);
+  const combinedSignal = signal ? AbortSignal.any([signal, idleController.signal]) : idleController.signal;
+
+  async function* limitBytes(stream) {
     idleTimer = setTimeout(
       () => idleController.abort(new DOMException('Download stream stalled.', 'TimeoutError')),
       streamIdleTimeoutMs,
     );
     idleTimer.unref?.();
-  };
-  const combinedSignal = signal ? AbortSignal.any([signal, idleController.signal]) : idleController.signal;
-
-  async function* limitBytes(stream) {
-    resetIdleTimer();
     for await (const chunk of stream) {
-      resetIdleTimer();
+      idleTimer.refresh();
       size += chunk.byteLength;
       if (size > maxBytes) throw new Error('File exceeds the 1 GiB download limit.');
       yield chunk;
