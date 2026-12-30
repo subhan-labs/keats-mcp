@@ -382,26 +382,25 @@ export function isSignedOutHtml($) {
 }
 
 function extractLinks($, root, baseUrl) {
-  return root
-    .find('a[href]')
-    .toArray()
-    .flatMap(a => {
-      try {
-        const href = $(a).attr('href');
-        if (!href) return [];
-        const text = ($(a).text().trim() || $(a).attr('aria-label') || '').replace(/\s+/g, ' ').trim();
-        const parsed = new URL(href, baseUrl);
-        if (!text || !['http:', 'https:'].includes(parsed.protocol)) return [];
-        if (isLogoutUrl(parsed)) return [];
-        if (parsed.origin === origin && parsed.searchParams.has('sesskey')) {
-          parsed.searchParams.delete('sesskey');
-        }
-        return [{ text, url: parsed.href }];
-      } catch {
-        return [];
+  const links = [];
+  for (const anchor of root.find('a[href]')) {
+    try {
+      const link = $(anchor);
+      const href = link.attr('href');
+      if (!href) continue;
+      const text = (link.text().trim() || link.attr('aria-label') || '').replace(/\s+/g, ' ').trim();
+      const parsed = new URL(href, baseUrl);
+      if (!text || !['http:', 'https:'].includes(parsed.protocol) || isLogoutUrl(parsed)) continue;
+      if (parsed.origin === origin && parsed.searchParams.has('sesskey')) {
+        parsed.searchParams.delete('sesskey');
       }
-    })
-    .slice(0, 500);
+      links.push({ text, url: parsed.href });
+      if (links.length === 500) break;
+    } catch {
+      // Ignore malformed links.
+    }
+  }
+  return links;
 }
 
 async function loadPage(target, jar, { includeSessionKey = false, persist = true, signal } = {}) {

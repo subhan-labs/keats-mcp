@@ -51,6 +51,13 @@ test('readPage normalizes HTML, blocks external redirects, preserves cookies, an
           Object.defineProperty(res, 'url', { value: url.href });
           return res;
         }
+        if (url.pathname === '/many-links') {
+          const html = '<main><a href="mailto:skip">Skip</a>' + '<a href="/ok">OK</a>'.repeat(499)
+            + '<a href="/last?sesskey=test">Last</a><a href="/extra">Extra</a></main>';
+          const res = new Response(html, { headers: { 'content-type': 'text/html' } });
+          Object.defineProperty(res, 'url', { value: url.href });
+          return res;
+        }
         if (url.pathname === '/external') {
           return new Response(null, { status: 302, headers: { location: 'https://evil.example/' } });
         }
@@ -89,6 +96,21 @@ test('readPage normalizes HTML, blocks external redirects, preserves cookies, an
       assert.ok(moodle.expires > Date.now() / 1000 + 3000);
       assert.equal(subPath.path, '/my/');
       assert.equal(subPath.sameSite, 'Strict');
+
+      const OriginalURL = URL;
+      let parsedExtra = false;
+      globalThis.URL = class extends OriginalURL {
+        constructor(input, base) {
+          super(input, base);
+          if (input === '/extra') parsedExtra = true;
+        }
+      };
+      const many = await readPage('/many-links');
+      globalThis.URL = OriginalURL;
+      assert.equal(many.links.length, 500);
+      assert.deepEqual(many.links.at(-1), { text: 'Last', url: 'https://keats.kcl.ac.uk/last' });
+      assert.ok(many.text.includes('Extra'));
+      assert.equal(parsedExtra, false);
 
       const beforeRedirect = seenCookies.length;
       await assert.rejects(readPage('/external'), /redirected to another site/);
