@@ -71,28 +71,37 @@ test('extracts audio and saves an OpenAI transcript, and reports API errors', as
 test('transcribes segments concurrently, limits requests, preserves order, and aborts siblings on failure', async () => {
   await withTempDir('keats-segments-test-', async dir => {
     const originalFetch = globalThis.fetch;
+    const controller = new AbortController();
+    let uploads;
     try {
       const files = Array.from({ length: 5 }, (_, i) => `audio-${i}.mp3`);
       await Promise.all(files.map(file => fs.writeFile(path.join(dir, file), file)));
       const pending = [];
       globalThis.fetch = async (_url, options) =>
         new Promise(resolve => pending.push({ name: options.body.get('file').name, resolve }));
-      const result = transcribeSegments(dir, files, 'test-key');
-      const waitFor = async count => {
-        while (pending.length < count) await new Promise(resolve => setImmediate(resolve));
+      uploads = transcribeSegments(dir, files, 'test-key', { signal: controller.signal });
+      const waitFor = async (requests, count) => {
+        const deadline = performance.now() + 5000;
+        while (requests.length < count) {
+          if (performance.now() >= deadline) {
+            const phase = requests === pending ? 'ordering' : 'failure';
+            assert.fail(`${phase}: Expected ${count} uploads, saw ${requests.length}`);
+          }
+          await new Promise(resolve => setTimeout(resolve, 1));
+        }
       };
-      await waitFor(3);
+      await waitFor(pending, 3);
       assert.equal(pending.length, 3);
       const finish = (index, text) =>
         pending.find(item => item.name === files[index]).resolve(Response.json({ text }));
       finish(2, 'third');
-      await waitFor(4);
+      await waitFor(pending, 4);
       finish(1, 'second');
-      await waitFor(5);
+      await waitFor(pending, 5);
       finish(4, 'fifth');
       finish(3, 'fourth');
       finish(0, 'first');
-      assert.deepEqual(await result, ['first', 'second', 'third', 'fourth', 'fifth']);
+      assert.deepEqual(await uploads, ['first', 'second', 'third', 'fourth', 'fifth']);
 
       // Mid-way failure should abort in-flight sibling workers and not start remaining segments
       let abortedCount = 0;
@@ -116,13 +125,16 @@ test('transcribes segments concurrently, limits requests, preserves order, and a
           });
         });
       };
-      const failing = transcribeSegments(dir, files, 'test-key');
-      while (resolvers.length < 3) await new Promise(resolve => setImmediate(resolve));
+      uploads = transcribeSegments(dir, files, 'test-key', { signal: controller.signal });
+      await waitFor(resolvers, 3);
       resolvers[1](new Response('quota exceeded', { status: 429 }));
-      await assert.rejects(failing, /HTTP 429.*quota exceeded/);
+      await assert.rejects(uploads, /HTTP 429.*quota exceeded/);
       assert.equal(abortedCount, 2);
       assert.equal(started, 3);
     } finally {
+      // A timeout can interrupt the test before it awaits the batch. Keep late reads off real fetch.
+      uploads?.catch(() => {});
+      controller.abort();
       globalThis.fetch = originalFetch;
     }
   });

@@ -41,6 +41,10 @@ test('temporary HTTPS links require a configured origin and serve only the share
       assert.equal((await fetch(url)).status, 404);
       await writeFile(recordPath, JSON.stringify({ ...record, name: '../secret' }));
       assert.equal((await fetch(url)).status, 404);
+      // This traversal resolves to the existing PDF, so a missing file cannot explain the 404.
+      const traversal = `../${path.basename(dir)}/${name}`;
+      await writeFile(recordPath, JSON.stringify({ ...record, name: traversal }));
+      assert.equal((await fetch(url)).status, 404);
       await writeFile(recordPath, JSON.stringify({ name, expiresAt: record.expiresAt }));
       assert.equal((await fetch(url)).status, 404);
       assert.equal((await fetch(`${server.origin}/download/invalid`)).status, 404);
