@@ -1,5 +1,4 @@
 import { access } from 'node:fs/promises';
-import * as cheerio from 'cheerio';
 import { Cookie, CookieJar } from 'tough-cookie';
 import {
   autoLoginEnabled,
@@ -289,7 +288,8 @@ export async function requestFile(value, { signal } = {}) {
     const response = await requestWithJar(target, signal ? { signal } : {}, jar);
     const contentType = response.headers.get('content-type') || '';
     if (response.ok && /^(text\/html|application\/xhtml\+xml)/i.test(contentType)) {
-      if (isSignedOutHtml(cheerio.load(await readTextWithLimit(response, htmlPrefixBytes)))) {
+      const html = await readTextWithLimit(response, htmlPrefixBytes);
+      if (isSignedOutHtml(await parseHtml(html))) {
         throw new SignedOutError();
       }
       return null;
@@ -372,6 +372,11 @@ export async function requestKalturaLaunch(value, initialOptions = {}, jar) {
   });
 }
 
+export async function parseHtml(html) {
+  const { load } = await import('cheerio');
+  return load(html);
+}
+
 export function isSignedOutHtml($) {
   return (
     signedOutTitlePattern.test($('title').text()) ||
@@ -415,7 +420,7 @@ async function loadPage(target, jar, { includeSessionKey = false, persist = true
     throw new Error('This link is a file; use download_file instead.');
   }
   const html = await readTextWithLimit(response, maxPageHtmlBytes);
-  const $ = cheerio.load(html);
+  const $ = await parseHtml(html);
   if (isSignInUrl(response.url) || isSignedOutHtml($)) throw new SignedOutError();
   const main = $('[role="main"], main, #region-main').first();
   const root = main.length ? main : $('body');
@@ -485,7 +490,7 @@ async function fetchEnrolledCourses(sesskey, jar, signal) {
   try {
     data = JSON.parse(bodyText);
   } catch {
-    if (isSignedOutHtml(cheerio.load(bodyText))) throw new SignedOutError();
+    if (isSignedOutHtml(await parseHtml(bodyText))) throw new SignedOutError();
     throw new Error('KEATS could not load your course overview. Your session may have expired.');
   }
   const entry = Array.isArray(data) ? data[0] : data;
